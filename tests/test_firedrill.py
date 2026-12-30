@@ -81,6 +81,20 @@ class Drill(unittest.TestCase):
         page = f.report([(["1.1.1.1"], {"D1": evil}, [f.Event(START, "1.1.1.1", "GET", "/", 200, evil)])], 1, 1)
         self.assertNotIn("<script", page)
 
+    def test_live_mode_finds_all_once(self):
+        live, got = f.Live(), []
+        for i, e in enumerate(f.simulate(START)):
+            live.feed(e)
+            if i % 20 == 0:
+                got += live.sweep()
+        got += live.sweep()
+        self.assertEqual(sorted(k for _, k, _ in got), sorted(f.DRILLS))
+        self.assertFalse([s for srcs, _, _ in got for s in srcs if s.startswith("203.")])
+
+    def test_epoch_as_text(self):
+        got = next(f.parse(['{"timestamp":"1798617600.250","src_ip":"192.0.2.1","path":"/","status":"200"}']))
+        self.assertEqual(got.ts.year, 2026)
+
     def test_score(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

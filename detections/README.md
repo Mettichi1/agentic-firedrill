@@ -16,7 +16,7 @@ Rules D1 to D8 group web requests by source address. D9 looks across addresses. 
 
 Files: [splunk.spl](splunk.spl), [sentinel.kql](sentinel.kql), [qradar.aql](qradar.aql), [elastic.esql](elastic.esql), [sigma/](sigma), [f5_irule.tcl](f5_irule.tcl).
 
-"Full" describes the logic. None of these has been run on a live platform yet. Rules that use fixed one-minute or one-hour slots can miss a burst that falls across two slots.
+"Full" describes the logic. The Sentinel and Elastic files pass a syntax parser, but none of these has been run on a live platform yet. Rules that use fixed one-minute or one-hour slots can miss a burst that falls across two slots.
 
 **F5 BIG-IP:** the iRule covers D1 and D4 plus an error burst, and only logs by default. Create the address data groups `dg_artex_ioc_ip` and `dg_artex_allow_ip` first, even if they are empty. Test it outside production.
 

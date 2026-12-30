@@ -6,12 +6,12 @@
 FROM logs-* | WHERE @timestamp > NOW() - 1 day
 | EVAL ua = TO_LOWER(user_agent.original), p = TO_LOWER(url.path)
 | WHERE ua RLIKE ".*(artex|scopeweaver|spa-api-recon|hexstrike|cyberstrikeai).*" OR ua == "norma/0.4" OR p RLIKE ".*(zzz[-_]nonexistent|notexist-xyz|artex[-_]probe|hexstrikexss).*" OR p RLIKE "/[.](claude|cursor|mcp)(/|[.]json).*"
-| STATS hits = COUNT(*), first = MIN(@timestamp) BY source.ip, user_agent.original
+| STATS hits = COUNT(*), first_seen = MIN(@timestamp) BY source.ip, user_agent.original
 
 // D2 Calibration probe (simplified: finds the probe)
 FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code == 404
 | EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*(non-?exist|not-?exist).*"
-| STATS hits = COUNT(*), first = MIN(@timestamp) BY source.ip, url.path
+| STATS hits = COUNT(*), first_seen = MIN(@timestamp) BY source.ip, url.path
 
 // D3 Fast enumeration
 FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code >= 400 AND http.response.status_code < 500
@@ -45,7 +45,7 @@ FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.request.method == "POST"
 // D8 Follow-through: script answering in an upload folder
 FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code == 200
 | EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*/(uploads?|files|images|media|tmp|attachments?)/.*[.](php[0-9]?|phtml|jspx?|aspx?|ashx)"
-| STATS hits = COUNT(*), first = MIN(@timestamp) BY url.path, source.ip
+| STATS hits = COUNT(*), first_seen = MIN(@timestamp) BY url.path, source.ip
 
 // D9 Rotating relay (simplified: popular browsers can match on a busy site, so check that the addresses load no page assets)
 FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code >= 400 AND http.response.status_code < 500

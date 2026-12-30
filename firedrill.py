@@ -9,12 +9,14 @@ contains no exploit. Python 3.8+, no dependencies.
   firedrill.py send --to udp://siem.example:514   replay them to a SIEM in real time
   firedrill.py score 198.51.100.11 198.51.100.13  which source IPs did your SIEM flag?
   firedrill.py check access.log                   run the reference logic on any web log
+  firedrill.py watch access.log                   follow a live log and print findings as they appear
 """
 import argparse
 import contextlib
 import gzip
 import html
 import json
+import os
 import random
 import re
 import socket
@@ -25,7 +27,7 @@ from collections import defaultdict, namedtuple
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 Event = namedtuple("Event", "ts src method path status ua")
 
 # id -> (source IP used in the drill, short name, what the defender should notice)
@@ -172,6 +174,8 @@ ALIASES = {
 
 
 def parse_time(v):
+    if isinstance(v, str) and re.fullmatch(r"\d{9,13}(\.\d+)?", v):         # epoch written as text, as nginx $msec
+        v = float(v)
     if isinstance(v, (int, float)):
         return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
     v = str(v).strip().replace("Z", "+00:00").replace(",", ".")
@@ -512,6 +516,78 @@ def cmd_check(a):
         sys.exit("No readable lines: is this a combined, JSON, key=value or IIS W3C web log?")
 
 
+class Live:
+    """Rolling one-hour view. Feed events, sweep now and then, get only the findings that are new."""
+
+    def __init__(self):
+        self.by, self.dirty, self.seen, self.now = defaultdict(list), set(), set(), None
+
+    def feed(self, e):
+        self.by[e.src].append(e)
+        self.dirty.add(e.src)
+        self.now = max(self.now or e.ts, e.ts)
+
+    def sweep(self):
+        new = []
+        for src in [s for s, v in self.by.items() if (self.now - v[0].ts).total_seconds() > 3600]:
+            self.by[src] = [e for e in self.by[src] if (self.now - e.ts).total_seconds() <= 3600]
+            if not self.by[src]:
+                del self.by[src]
+        for src in self.dirty & set(self.by):
+            for k, v in analyse(self.by[src]).items():
+                if (src, k) not in self.seen:
+                    self.seen.add((src, k))
+                    new.append(([src], k, v))
+        self.dirty.clear()
+        for srcs, v in relays(self.by):
+            if not any((x, "D9") in self.seen for x in srcs):
+                new.append((srcs, "D9", v))
+            self.seen.update((x, "D9") for x in srcs)
+        return new
+
+
+def follow(name):
+    """Yield new lines as they are written, like tail -F. Yields None when idle."""
+    fh = open(name, encoding="utf-8", errors="replace")
+    fh.seek(0, os.SEEK_END)
+    part = ""
+    while True:
+        chunk = fh.readline()
+        if chunk:
+            part += chunk
+            if part.endswith("\n"):
+                yield part
+                part = ""
+            continue
+        yield None
+        time.sleep(0.5)
+        try:
+            st = os.stat(name)
+            if st.st_ino != os.fstat(fh.fileno()).st_ino or st.st_size < fh.tell():      # rotated or truncated
+                fh.close()
+                fh, part = open(name, encoding="utf-8", errors="replace"), ""
+        except FileNotFoundError:
+            pass
+
+
+def cmd_watch(a):
+    live, allow, last = Live(), set(a.allow or []), time.monotonic()
+    print("Watching %s. Ctrl+C stops." % a.file, flush=True)
+    fields = []                                                    # keeps the IIS header between lines
+    for line in follow(a.file):
+        if line and line.startswith("#Fields:"):
+            fields = [line]
+        elif line:
+            for e in parse(fields + [line]):
+                if e and e.src not in allow:
+                    live.feed(e)
+        if live.dirty and time.monotonic() - last >= a.every:
+            for srcs, k, v in live.sweep():
+                print("%s  %-6s %s %-22s %s  %s" % (live.now.strftime("%H:%M:%S"), CONFIDENCE[k], k, DRILLS[k][1],
+                                                   label(srcs), safe(v)), flush=True)
+            last = time.monotonic()
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=__version__)
@@ -536,6 +612,11 @@ def main(argv=None):
     k.add_argument("--html", metavar="FILE", help="also write a visual report")
     k.add_argument("--drill", action="store_true", help="print the scorecard for a generated drill")
     k.set_defaults(fn=cmd_check)
+    w = s.add_parser("watch", help="follow a live log and print new findings")
+    w.add_argument("file")
+    w.add_argument("--allow", action="append", help="source IP to ignore (repeatable)")
+    w.add_argument("--every", type=float, default=5, metavar="SECONDS", help="seconds between checks (default 5)")
+    w.set_defaults(fn=cmd_watch)
     a = p.parse_args(argv)
     try:
         a.fn(a)

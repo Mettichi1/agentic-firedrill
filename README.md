@@ -4,7 +4,9 @@
 
 Agentic Fire Drill sends **fake web logs** to your SIEM that imitate how AI attack agents such as ARTEX behave. You then compare your alerts with the scorecard and see which behaviours you miss.
 
-![Scorecard](docs/scorecard.png)
+![Three of these six are attacks](docs/puzzle.png)
+
+Which three? [See the answers](docs/answers.png).
 
 - **Safe.** It only writes log lines. No request goes to any web server and there is no exploit in this repository.
 - **Works anywhere.** Splunk, Microsoft Sentinel, QRadar, Elastic, F5 BIG-IP, or just a log file. One Python file, no dependencies.
@@ -66,12 +68,34 @@ The report draws one tick per request, so you can see the rhythm: a steady beat,
 
 `--allow` skips your own scanner. `--json` gives one result per line. Everything stays on your machine.
 
+Or follow a live log and print findings as they appear:
+
+```bash
+python3 firedrill.py watch /var/log/nginx/access.log
+```
+
+```
+09:13:17  medium D5 Metronome login spray  198.51.100.15  85 failed logins, one every 1.0 s
+09:20:10  high   D8 Follow-through         198.51.100.18  login succeeded after 25 failures
+09:20:10  medium D7 Object ID walk         198.51.100.17  20+ neighbouring IDs under /api/accounts/
+```
+
+## What has been tested
+
+| Part | Tested how | Not tested |
+|---|---|---|
+| Python logic | 25 randomised drills in 3 log formats: every behaviour found, no false alarms | Real attacks |
+| False alarms | 61,000 requests from two public [Elastic sample logs](https://github.com/elastic/examples): none flagged | Timing rules (D3, D5, D6, D9): these samples squeeze each hour into one minute |
+| Sentinel and Elastic queries | Parsed without errors by Kusto and ES\|QL parsers | Running on a live workspace |
+| Sigma rules | `sigma check` | Live platform |
+| Splunk and QRadar queries, F5 iRule | Reviewed only | Live platform |
+
 ## Limits
 
 - **A finding is a lead, not proof of AI.** Ordinary scanners share many of these behaviours. No web log can prove that a model was driving.
 - **9/9 is not "secure".** It means your rules saw these nine simulations. The reference logic and the simulations were written together, so real attacks will be messier.
 - **Slow, distributed or valid-session attacks** can pass under all of this. D9 catches a simple address rotation, but an attacker who also changes user agents will avoid it.
-- **Queries are not yet verified on live SIEMs.** The Python logic is tested. The SIEM versions are translations, so please report what needs fixing.
+- **No SIEM query has run on a live platform yet.** Please report what needs fixing.
 - `check` keeps events in memory. Split very large files.
 
 ## Contributing
