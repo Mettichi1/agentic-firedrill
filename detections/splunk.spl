@@ -1,0 +1,49 @@
+``` Fields expected: src, method, path (no query string), status, ua. Rename yours in each first line.
+    Run one search at a time. Thresholds are starting points. Not yet run on a live Splunk: please report fixes. ```
+
+``` D1 Known framework marker ```
+index=web | where match(ua,"(?i)artex|scopeweaver|spa-api-recon|hexstrike|cyberstrikeai|^norma/0\.4$") OR match(path,"(?i)zzz[-_]nonexistent|notexist-xyz|artex[-_]probe|hexstrikexss|^/\.(claude|cursor|mcp)(/|\.json)")
+| stats count min(_time) as first values(ua) as ua values(path) as path by src
+
+``` D2 Calibration probe ```
+index=web status>=400 status<500
+| eval cal=if(status=404 AND match(path,"(?i)non-?exist|not-?exist|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}"),_time,null())
+| eventstats min(cal) as cal_time by src
+| where _time>cal_time AND _time<=cal_time+300
+| stats dc(path) as paths by src cal_time | where paths>=20
+
+``` D3 Fast enumeration ```
+index=web status>=400 status<500 | sort 0 _time
+| streamstats time_window=60s count as errors dc(path) as paths by src
+| where errors>=50 AND paths>=50 | stats max(errors) as errors max(paths) as paths by src
+
+``` D4 Toolbox ```
+index=web | eval l=lower(ua)
+| eval tool=case(like(l,"%sqlmap%"),"sqlmap",like(l,"%nuclei%"),"nuclei",like(l,"%fuzz faster%"),"ffuf",like(l,"%httpx%"),"httpx",like(l,"%katana%"),"katana",like(l,"%dalfox%"),"dalfox",like(l,"%nmap%"),"nmap",like(l,"%headlesschrome%"),"headless",like(l,"%curl/%"),"curl",like(l,"%wget/%"),"wget",like(l,"%python-%"),"python",like(l,"%go-http-client%"),"go")
+| where isnotnull(tool) | bin _time span=1h | stats dc(tool) as tools values(tool) as names by src _time | where tools>=3
+
+``` D5 Metronome login spray (needs sub-second timestamps) ```
+index=web (status=401 OR status=403 OR status=429) | where match(path,"(?i)login|signin|auth|otp|token|password")
+| sort 0 src _time | streamstats current=f last(_time) as prev by src | eval gap=_time-prev
+| stats count avg(gap) as avg_gap stdev(gap) as sd by src | where count>=60 AND avg_gap>=0.2 AND sd/avg_gap<=0.15
+
+``` D6 Think-act rhythm (low confidence: hunt only, never alert or block on it alone) ```
+index=web | sort 0 src _time | streamstats current=f last(_time) as prev by src
+| eval gap=_time-prev, pause=if(gap>=5,gap,null()), asset=if(match(path,"(?i)\.(css|js|png|jpe?g|gif|svg|ico|woff2?)$"),1,0), err=if(status>=400 AND status<500,1,0)
+| stats count dc(path) as paths count(pause) as pauses median(pause) as med_pause sum(asset) as assets sum(err) as errs by src
+| where pauses>=7 AND med_pause<=90 AND paths>=25 AND paths/count>=0.8 AND errs/count>=0.2 AND assets=0
+
+``` D7 Object ID walk ```
+index=web status>=200 status<300 | rex field=path "^(?<prefix>.*?/)(?<oid>\d{3,})(?<rest>/.*)?$" | where isnotnull(oid)
+| eval oid=tonumber(oid) | fillnull value="" rest | bin _time span=1h
+| stats dc(oid) as ids min(oid) as lo max(oid) as hi by src prefix rest _time | where ids>=20 AND hi-lo<=3*ids
+
+``` D8 Follow-through: login success after failures ```
+index=web method=POST | where match(path,"(?i)login|signin|auth|otp|token|password") | sort 0 src _time
+| eval fail=if(status=401 OR status=403 OR status=429,1,0), ok=if(status=200 OR status=302,1,0)
+| streamstats time_window=1h sum(fail) as fails sum(ok) as oks by src path
+| where ok=1 AND fails>=20 AND oks<=0.1*fails+1 | table _time src path fails
+
+``` D8 Follow-through: script answering in an upload folder ```
+index=web status=200 | where match(path,"(?i)/(uploads?|files|images|media|tmp|attachments?)/.*\.(php\d?|phtml|jspx?|aspx?|ashx)$")
+| stats count min(_time) as first values(src) as src by path

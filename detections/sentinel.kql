@@ -1,0 +1,59 @@
+// Microsoft Sentinel / Defender / Azure Data Explorer. Run one query at a time.
+// Put this "web" block before each query and map it to your table. W3CIISLog is shown.
+// Thresholds are starting points. Not yet run on a live workspace: please report fixes.
+let web = W3CIISLog
+    | where TimeGenerated > ago(1d)
+    | project ts=TimeGenerated, src=cIP, method=csMethod, path=csUriStem, status=toint(scStatus), ua=replace_string(csUserAgent, "+", " ");
+
+// D1 Known framework marker
+web
+| where ua matches regex @"(?i)artex|scopeweaver|spa-api-recon|hexstrike|cyberstrikeai|^norma/0\.4$"
+    or path matches regex @"(?i)zzz[-_]nonexistent|notexist-xyz|artex[-_]probe|hexstrikexss|^/\.(claude|cursor|mcp)(/|\.json)"
+| summarize count(), min(ts), make_set(ua, 5), make_set(path, 10) by src
+
+// D2 Calibration probe
+let probe = web | where status == 404 and path matches regex @"(?i)non-?exist|not-?exist" | summarize cal=min(ts) by src;
+web | where status between (400 .. 499) | join kind=inner probe on src
+| where ts > cal and ts <= cal + 5m
+| summarize paths=dcount(path) by src, cal | where paths >= 20
+
+// D3 Fast enumeration
+web | where status between (400 .. 499)
+| summarize errors=count(), paths=dcount(path) by src, bin(ts, 1m) | where errors >= 50 and paths >= 50
+
+// D4 Toolbox
+web
+| extend tool=extract(@"(?i)(sqlmap|nuclei|fuzz faster|httpx|katana|dalfox|nmap|headlesschrome|curl/|wget/|python-|go-http-client)", 1, ua)
+| where isnotempty(tool)
+| summarize tools=dcount(tolower(tool)), names=make_set(tolower(tool)) by src, bin(ts, 1h) | where tools >= 3
+
+// D5 Metronome login spray (needs sub-second timestamps; IIS keeps whole seconds, so raise 0.15 to 0.6 there)
+web | where status in (401, 403, 429) and path matches regex @"(?i)login|signin|auth|otp|token|password"
+| sort by src asc, ts asc
+| extend gap=iff(prev(src) == src, (ts - prev(ts)) / 1s, real(null))
+| summarize n=count(), avg_gap=avg(gap), sd=stdev(gap) by src
+| where n >= 60 and avg_gap >= 0.2 and sd / avg_gap <= 0.15
+
+// D6 Think-act rhythm (low confidence: hunt only, never alert or block on it alone)
+web | sort by src asc, ts asc
+| extend gap=iff(prev(src) == src, (ts - prev(ts)) / 1s, real(null))
+| summarize n=count(), paths=dcount(path), pauses=countif(gap >= 5), med=percentileif(gap, 50, gap >= 5),
+    assets=countif(path matches regex @"(?i)\.(css|js|png|jpe?g|gif|svg|ico|woff2?)$"), errs=countif(status between (400 .. 499)) by src
+| where pauses >= 7 and med <= 90 and paths >= 25 and paths >= 0.8 * n and errs >= 0.2 * n and assets == 0
+
+// D7 Object ID walk
+web | where status between (200 .. 299)
+| extend oid=tolong(extract(@"^.*?/(\d{3,})(/.*)?$", 1, path)), route=replace_regex(path, @"/\d{3,}", "/{id}")
+| where isnotnull(oid)
+| summarize ids=dcount(oid), lo=min(oid), hi=max(oid) by src, route, bin(ts, 1h) | where ids >= 20 and hi - lo <= 3 * ids
+
+// D8 Follow-through: login success after failures
+let login = web | where method == "POST" and path matches regex @"(?i)login|signin|auth|otp|token|password";
+login | where status in (200, 302) | project ok_ts=ts, src, path
+| join kind=inner (login | where status in (401, 403, 429) | project bad_ts=ts, src, path) on src, path
+| where bad_ts between ((ok_ts - 1h) .. ok_ts)
+| summarize fails=count() by src, path, ok_ts | where fails >= 20
+
+// D8 Follow-through: script answering in an upload folder
+web | where status == 200 and path matches regex @"(?i)/(uploads?|files|images|media|tmp|attachments?)/.*\.(php\d?|phtml|jspx?|aspx?|ashx)$"
+| summarize count(), min(ts), make_set(src) by path

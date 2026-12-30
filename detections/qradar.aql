@@ -1,0 +1,45 @@
+-- IBM QRadar, Log Activity > Advanced Search. Run one query at a time, without the comment lines.
+-- Create these custom event properties first (regex, capture group 1). They match the "f5" drill format:
+--   WebSrc     src=(\S+)            WebPath    path="([^"]*)"      WebStatus  status=(\d{3})
+--   WebMethod  method=(\S+)         WebUA      ua="([^"]*)"        WebObjId   path="[^"]*?/(\d{3,})   (type: Numeric)
+-- Turn OFF "Coalescing Events" on the log source, or QRadar merges events and the counts are wrong.
+-- Thresholds are starting points. Not yet run on a live QRadar: please report fixes.
+
+-- D1 Known framework marker
+SELECT "WebSrc", "WebUA", "WebPath", COUNT(*) AS "Hits" FROM events
+WHERE "WebUA" IMATCHES '.*(artex|scopeweaver|spa-api-recon|hexstrike|cyberstrikeai).*' OR "WebUA" = 'norma/0.4'
+OR "WebPath" IMATCHES '.*(zzz[-_]nonexistent|notexist-xyz|artex[-_]probe|hexstrikexss).*'
+OR "WebPath" IMATCHES '/\.(claude|cursor|mcp)(/|\.json).*'
+GROUP BY "WebSrc", "WebUA", "WebPath" LAST 24 HOURS
+
+-- D2 Calibration probe (simplified: finds the probe, then check what that address did next)
+SELECT DATEFORMAT(starttime,'yyyy-MM-dd HH:mm:ss') AS "Time", "WebSrc", "WebPath" FROM events
+WHERE "WebStatus" = '404' AND "WebPath" IMATCHES '.*(non-?exist|not-?exist).*' ORDER BY starttime LAST 24 HOURS
+
+-- D3 Fast enumeration
+SELECT "WebSrc", DATEFORMAT(starttime,'yyyy-MM-dd HH:mm') AS "Minute", COUNT(*) AS "Errors", UNIQUECOUNT("WebPath") AS "Paths"
+FROM events WHERE "WebStatus" IMATCHES '4\d\d' GROUP BY "WebSrc", "Minute" HAVING "Errors" >= 50 AND "Paths" >= 50 LAST 24 HOURS
+
+-- D4 Toolbox (counts user agents, so two versions of one tool count twice)
+SELECT "WebSrc", UNIQUECOUNT("WebUA") AS "Tools", COUNT(*) AS "Hits" FROM events
+WHERE "WebUA" IMATCHES '.*(sqlmap|nuclei|fuzz faster|httpx|katana|dalfox|nmap|headlesschrome|curl/|wget/|python-|go-http-client).*'
+GROUP BY "WebSrc" HAVING "Tools" >= 3 LAST 1 HOURS
+
+-- D5 Metronome login spray (simplified: volume only, AQL cannot measure gaps between events)
+SELECT "WebSrc", COUNT(*) AS "Failures" FROM events
+WHERE "WebStatus" IMATCHES '401|403|429' AND "WebPath" IMATCHES '.*(login|signin|auth|otp|token|password).*'
+GROUP BY "WebSrc" HAVING "Failures" >= 60 LAST 10 MINUTES
+
+-- D6 Think-act rhythm: not possible in AQL. Export the logs and use: firedrill.py check
+
+-- D7 Object ID walk
+SELECT "WebSrc", UNIQUECOUNT("WebObjId") AS "Ids", MIN("WebObjId") AS "Low", MAX("WebObjId") AS "High" FROM events
+WHERE "WebStatus" IMATCHES '2\d\d' AND "WebObjId" IS NOT NULL GROUP BY "WebSrc" HAVING "Ids" >= 20 LAST 1 HOURS
+
+-- D8 Follow-through: script answering in an upload folder
+SELECT DATEFORMAT(starttime,'yyyy-MM-dd HH:mm:ss') AS "Time", "WebSrc", "WebPath" FROM events
+WHERE "WebStatus" = '200' AND "WebPath" IMATCHES '.*/(uploads?|files|images|media|tmp|attachments?)/.*\.(php\d?|phtml|jspx?|aspx?|ashx)' LAST 24 HOURS
+
+-- D8 Follow-through: login success after failures. Build it as a rule in the Rule Wizard:
+--   when at least 20 events match [D5 failure filter] with the same WebSrc in 60 minutes,
+--   followed by at least 1 event with WebStatus 200 or 302 on the login path from the same WebSrc.

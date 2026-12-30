@@ -1,0 +1,35 @@
+title: Script Answering From An Upload Folder
+id: 322e4022-b9e7-4699-8c0a-c3fec0d50a9d
+status: experimental
+description: Detects a server-side script answering 200 from a folder meant for uploads, a common sign of a web shell.
+references:
+    - https://github.com/ThreatDefence/agentic-attack-detections
+author: agentic-firedrill contributors
+date: 2026-12-30
+tags:
+    - attack.t1505.003
+logsource:
+    category: webserver
+detection:
+    folder:
+        cs-uri-stem|contains:
+            - '/upload'
+            - '/files/'
+            - '/images/'
+            - '/media/'
+            - '/tmp/'
+            - '/attachment'
+    script:
+        cs-uri-stem|endswith:
+            - '.php'
+            - '.phtml'
+            - '.jsp'
+            - '.jspx'
+            - '.asp'
+            - '.aspx'
+            - '.ashx'
+        sc-status: 200
+    condition: folder and script
+falsepositives:
+    - Applications that serve scripts from these folders by design
+level: high

@@ -1,0 +1,48 @@
+// Elastic ES|QL with ECS fields. Run one query at a time. ES|QL has no "previous event" step here,
+// so D2 and D5 are simplified and D6 needs: firedrill.py check
+// Thresholds are starting points. Not yet run on a live cluster: please report fixes.
+
+// D1 Known framework marker
+FROM logs-* | WHERE @timestamp > NOW() - 1 day
+| EVAL ua = TO_LOWER(user_agent.original), p = TO_LOWER(url.path)
+| WHERE ua RLIKE ".*(artex|scopeweaver|spa-api-recon|hexstrike|cyberstrikeai).*" OR ua == "norma/0.4" OR p RLIKE ".*(zzz[-_]nonexistent|notexist-xyz|artex[-_]probe|hexstrikexss).*" OR p RLIKE "/[.](claude|cursor|mcp)(/|[.]json).*"
+| STATS hits = COUNT(*), first = MIN(@timestamp) BY source.ip, user_agent.original
+
+// D2 Calibration probe (simplified: finds the probe)
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code == 404
+| EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*(non-?exist|not-?exist).*"
+| STATS hits = COUNT(*), first = MIN(@timestamp) BY source.ip, url.path
+
+// D3 Fast enumeration
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code >= 400 AND http.response.status_code < 500
+| STATS errors = COUNT(*), paths = COUNT_DISTINCT(url.path) BY source.ip, minute = DATE_TRUNC(1 minute, @timestamp)
+| WHERE errors >= 50 AND paths >= 50
+
+// D4 Toolbox
+FROM logs-* | WHERE @timestamp > NOW() - 1 day | EVAL ua = TO_LOWER(user_agent.original)
+| EVAL tool = CASE(ua LIKE "*sqlmap*","sqlmap", ua LIKE "*nuclei*","nuclei", ua LIKE "*fuzz faster*","ffuf", ua LIKE "*httpx*","httpx", ua LIKE "*katana*","katana", ua LIKE "*dalfox*","dalfox", ua LIKE "*nmap*","nmap", ua LIKE "*headlesschrome*","headless", ua LIKE "*curl/*","curl", ua LIKE "*wget/*","wget", ua LIKE "*python-*","python", ua LIKE "*go-http-client*","go")
+| WHERE tool IS NOT NULL
+| STATS tools = COUNT_DISTINCT(tool), names = VALUES(tool) BY source.ip, hour = DATE_TRUNC(1 hour, @timestamp) | WHERE tools >= 3
+
+// D5 Metronome login spray (simplified: volume only)
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code IN (401, 403, 429)
+| EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*(login|signin|auth|otp|token|password).*"
+| STATS failures = COUNT(*) BY source.ip, slot = DATE_TRUNC(10 minutes, @timestamp) | WHERE failures >= 60
+
+// D7 Object ID walk
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code >= 200 AND http.response.status_code < 300
+| GROK url.path "^%{DATA:route}/%{INT:oid:long}(/.*)?$" | WHERE oid >= 100
+| STATS ids = COUNT_DISTINCT(oid), lo = MIN(oid), hi = MAX(oid) BY source.ip, route, hour = DATE_TRUNC(1 hour, @timestamp)
+| WHERE ids >= 20 AND hi - lo <= 3 * ids
+
+// D8 Follow-through: login success after failures (same hour)
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.request.method == "POST"
+| EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*(login|signin|auth|otp|token|password).*"
+| EVAL bad = CASE(http.response.status_code IN (401, 403, 429), 1, 0), ok = CASE(http.response.status_code IN (200, 302), 1, 0)
+| STATS fails = SUM(bad), oks = SUM(ok) BY source.ip, url.path, hour = DATE_TRUNC(1 hour, @timestamp)
+| WHERE fails >= 20 AND oks >= 1 AND oks <= 0.1 * fails + 1
+
+// D8 Follow-through: script answering in an upload folder
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code == 200
+| EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*/(uploads?|files|images|media|tmp|attachments?)/.*[.](php[0-9]?|phtml|jspx?|aspx?|ashx)"
+| STATS hits = COUNT(*), first = MIN(@timestamp) BY url.path, source.ip

@@ -1,0 +1,40 @@
+title: AI Attack Framework Marker In Web Request
+id: 747ecdb0-0f81-431d-bfa3-716c2798d344
+status: experimental
+description: Detects user agents and probe paths that name an agentic attack framework. Operators can change these in one line.
+references:
+    - https://github.com/ThreatDefence/agentic-attack-detections
+author: agentic-firedrill contributors
+date: 2026-12-30
+tags:
+    - attack.t1595
+logsource:
+    category: webserver
+detection:
+    ua:
+        cs-user-agent|contains:
+            - 'artex'
+            - 'scopeweaver'
+            - 'spa-api-recon'
+            - 'hexstrike'
+            - 'cyberstrikeai'
+    norma:
+        cs-user-agent: 'norma/0.4'
+    path:
+        cs-uri-stem|contains:
+            - 'zzz-nonexistent'
+            - 'zzz_nonexistent'
+            - 'notexist-xyz'
+            - 'artex-probe'
+            - 'artex_probe'
+            - 'hexstrikexss'
+    config:
+        cs-uri-stem|startswith:
+            - '/.claude/'
+            - '/.cursor/'
+            - '/.mcp/'
+            - '/.mcp.json'
+    condition: 1 of them
+falsepositives:
+    - Authorized penetration tests
+level: high
