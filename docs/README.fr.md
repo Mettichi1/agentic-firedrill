@@ -6,7 +6,7 @@ L'outil envoie à votre SIEM de **faux logs web** qui imitent le comportement d'
 
 - **Sans danger :** il n'écrit que des lignes de log. Aucune requête n'est envoyée à un serveur web, et le dépôt ne contient aucun exploit.
 - **Compatible avec tous les environnements :** Splunk, Sentinel, QRadar, Elastic, F5 BIG-IP ou un simple fichier. Un seul fichier Python, sans dépendance.
-- **Le comportement d'abord :** un attaquant change un user agent en une ligne. Seul un exercice sur huit repose sur des noms.
+- **Le comportement d'abord :** un attaquant change un user agent en une ligne. Seul un exercice sur neuf repose sur des noms.
 
 ## Essayer (Python 3.8 ou plus)
 
@@ -27,14 +27,16 @@ Les adresses 203.0.113.x représentent du trafic normal : les signaler compte co
 
 ## Chercher dans vos vrais logs
 
-`python3 firedrill.py check access.log --allow 192.0.2.10`
+`python3 firedrill.py check access.log --allow 192.0.2.10 --html rapport.html`
 
 Tout reste sur votre machine.
 
 ## Limites
 
 - Un résultat est une piste, pas la preuve qu'une IA est à l'origine du trafic.
-- Un score de 8/8 ne veut pas dire que vous êtes protégé : les vraies attaques sont moins régulières.
+- Un score de 9/9 ne veut pas dire que vous êtes protégé : les vraies attaques sont moins régulières.
 - Les requêtes SIEM n'ont pas encore été vérifiées sur des plateformes réelles. Vos corrections sont les bienvenues.
+
+En cas de détection réelle, suivez le [playbook de réponse](playbook.md) (en anglais).
 
 La documentation complète est en anglais : [README](../README.md).

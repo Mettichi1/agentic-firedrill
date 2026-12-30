@@ -46,3 +46,8 @@ FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.request.method == "POST"
 FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code == 200
 | EVAL p = TO_LOWER(url.path) | WHERE p RLIKE ".*/(uploads?|files|images|media|tmp|attachments?)/.*[.](php[0-9]?|phtml|jspx?|aspx?|ashx)"
 | STATS hits = COUNT(*), first = MIN(@timestamp) BY url.path, source.ip
+
+// D9 Rotating relay (simplified: popular browsers can match on a busy site, so check that the addresses load no page assets)
+FROM logs-* | WHERE @timestamp > NOW() - 1 day AND http.response.status_code >= 400 AND http.response.status_code < 500
+| STATS sources = COUNT_DISTINCT(source.ip), paths = COUNT_DISTINCT(url.path), errors = COUNT(*) BY user_agent.original, slot = DATE_TRUNC(10 minutes, @timestamp)
+| WHERE sources >= 8 AND paths >= 40 AND paths >= 0.9 * errors

@@ -1,0 +1,58 @@
+{
+  "name": "Agentic Fire Drill",
+  "versions": {
+    "layer": "4.5"
+  },
+  "domain": "enterprise-attack",
+  "description": "Behaviours exercised by the nine drills",
+  "techniques": [
+    {
+      "techniqueID": "T1595",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D1, D6"
+    },
+    {
+      "techniqueID": "T1595.002",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D4"
+    },
+    {
+      "techniqueID": "T1595.003",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D2, D3, D9"
+    },
+    {
+      "techniqueID": "T1110",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D8"
+    },
+    {
+      "techniqueID": "T1110.003",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D5"
+    },
+    {
+      "techniqueID": "T1190",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D7"
+    },
+    {
+      "techniqueID": "T1505.003",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D8"
+    },
+    {
+      "techniqueID": "T1090",
+      "score": 1,
+      "color": "#fbbf24",
+      "comment": "D9"
+    }
+  ]
+}

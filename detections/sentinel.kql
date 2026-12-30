@@ -57,3 +57,13 @@ login | where status in (200, 302) | project ok_ts=ts, src, path
 // D8 Follow-through: script answering in an upload folder
 web | where status == 200 and path matches regex @"(?i)/(uploads?|files|images|media|tmp|attachments?)/.*\.(php\d?|phtml|jspx?|aspx?|ashx)$"
 | summarize count(), min(ts), make_set(src) by path
+
+// D9 Rotating relay: many quiet addresses share one user agent and one list of guesses
+let quiet = web
+    | summarize n=count(), errs=countif(status between (400 .. 499)),
+        assets=countif(path matches regex @"(?i)\.(css|js|png|jpe?g|gif|svg|ico|woff2?)$") by src, slot=bin(ts, 10m)
+    | where errs between (3 .. 30) and errs >= 0.7 * n and assets == 0;
+web | where status between (400 .. 499) | extend slot=bin(ts, 10m)
+| join kind=inner quiet on src, slot
+| summarize sources=dcount(src), paths=dcount(path), errors=count(), make_set(src, 50) by ua, slot
+| where sources >= 8 and paths >= 40 and paths >= 0.9 * errors

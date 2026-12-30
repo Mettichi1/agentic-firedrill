@@ -13,6 +13,7 @@ contains no exploit. Python 3.8+, no dependencies.
 import argparse
 import contextlib
 import gzip
+import html
 import json
 import random
 import re
@@ -24,7 +25,7 @@ from collections import defaultdict, namedtuple
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 Event = namedtuple("Event", "ts src method path status ua")
 
 # id -> (source IP used in the drill, short name, what the defender should notice)
@@ -37,9 +38,24 @@ DRILLS = {
     "D6": ("198.51.100.16", "Think-act rhythm", "Short bursts, pauses while a model thinks, new paths each time"),
     "D7": ("198.51.100.17", "Object ID walk", "20+ neighbouring account or customer IDs read in a row"),
     "D8": ("198.51.100.18", "Follow-through", "Success after many failures, or a script answering in an upload folder"),
+    "D9": ("198.51.100.101", "Rotating relay", "Many addresses share one user agent and split one list of guesses"),
+}
+RELAY = ["198.51.100.%d" % i for i in range(101, 113)]         # D9 uses twelve addresses
+ATTACK = {"D1": "T1595", "D2": "T1595.003", "D3": "T1595.003", "D4": "T1595.002", "D5": "T1110.003", "D6": "T1595",
+          "D7": "T1190", "D8": "T1110, T1505.003", "D9": "T1595.003, T1090"}
+NEXT = {
+    "D1": "Check what else this address did and whether anything answered 200.",
+    "D2": "Search for the same made-up path from other addresses.",
+    "D3": "List the paths that did not fail.",
+    "D4": "Check whether the tools visit the same pages in turn.",
+    "D5": "Count the targeted accounts, then look for a success.",
+    "D6": "Read the requests in order: does each burst react to the last answers?",
+    "D7": "Check whether one session read objects that belong to other customers.",
+    "D8": "Treat as an incident: reset the account or isolate the server, and keep the logs.",
+    "D9": "Pivot on the user agent and the paths, not on the addresses.",
 }
 CONFIDENCE = {"D1": "high", "D2": "medium", "D3": "medium", "D4": "medium",
-              "D5": "medium", "D6": "low", "D7": "medium", "D8": "high"}
+              "D5": "medium", "D6": "low", "D7": "medium", "D8": "high", "D9": "medium"}
 
 CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 WORDS = ("admin backup config api test old dev login portal status metrics debug console users files export "
@@ -90,6 +106,11 @@ def simulate(start, seed=7):
     add(365, ip["D8"], "POST", "/api/login", 200)
     add(400, ip["D8"], "POST", "/profile/avatar", 201)
     add(412, ip["D8"], "GET", "/uploads/avatar_81.jsp", 200)
+
+    # D9: 72 guesses split over twelve addresses, six each, so no single address stands out
+    for i in range(72):
+        add(45 + i * 6 + r.random() * 4, RELAY[i % 12], "GET", "/%s/%s-%d" % (r.choice(WORDS), r.choice(WORDS), i), 404,
+            CHROME.replace("140", "131"))
 
     # Everyday traffic that must NOT alert
     for u in range(1, 21):                                         # people browsing
@@ -316,6 +337,33 @@ def analyse(evs):
     return hit
 
 
+def relays(by):
+    """Cross-source logic (D9). Returns [(addresses, evidence)]."""
+    groups = defaultdict(list)
+    for src, evs in by.items():
+        errs = [e for e in evs if 400 <= e.status < 500]
+        # A relay address asks for little, fails nearly always and never loads page assets.
+        if 3 <= len(errs) <= 30 and len(errs) >= 0.7 * len(evs) and not any(ASSET.search(e.path) for e in evs):
+            for e in errs:
+                groups[e.ua].append(e)
+    out = []
+    for ua, evs in groups.items():
+        evs.sort(key=lambda e: e.ts)
+        best = None
+        for lo, hi in window(evs, 600, lambda e: e.ts):
+            n = hi - lo + 1
+            if n < 40 or (best and n <= best[0]):
+                continue
+            part = evs[lo:hi + 1]
+            srcs, paths = {e.src for e in part}, {e.path for e in part}
+            if len(srcs) >= 8 and len(paths) >= 0.9 * n:
+                best = (n, srcs, len(paths))
+        if best:
+            out.append((sorted(best[1]), "%d addresses split %d failed paths, same user agent: %s" % (
+                len(best[1]), best[2], ua[:80])))
+    return out
+
+
 def safe(s):
     """Log content is attacker controlled: never let it reach the terminal raw."""
     return "".join(c if c.isprintable() else "?" for c in str(s))
@@ -358,6 +406,49 @@ def cmd_send(a):
     print("Done. Now look at your alerts, then run: firedrill.py score <flagged source IPs>")
 
 
+def label(srcs):
+    return safe(", ".join(srcs[:3]) + (" and %d more" % (len(srcs) - 3) if len(srcs) > 3 else ""))
+
+
+CSS = """:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--ink:#17202b;--mute:#5b6776;--line:#dde2e8;--ok:#3b82c4;--bad:#d1453b}
+@media(prefers-color-scheme:dark){:root{--bg:#10161d;--card:#19222c;--ink:#e8edf2;--mute:#9aa7b5;--line:#2c3845;--ok:#6fb1ea;--bad:#ff7b6f}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:32px 16px}
+h1{font-size:28px;margin:0}h2{font:600 17px ui-monospace,Consolas,monospace;margin:0;overflow-wrap:anywhere}.m{color:var(--mute);font-size:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin:16px 0}svg{width:100%;height:44px;margin-top:10px}
+.f{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}code{font-size:14px;overflow-wrap:anywhere}.high{color:var(--bad)}"""
+
+
+def strip(evs):
+    """One tick per request, red for client errors, so the rhythm of a source is visible."""
+    evs = sorted(evs, key=lambda e: e.ts)
+    if len(evs) > 600:
+        evs = evs[::len(evs) // 600 + 1]
+    span = (evs[-1].ts - evs[0].ts).total_seconds() or 1
+    ticks = "".join('<path d="M%.1f %dV40" stroke="var(--%s)"/>' % (
+        5 + 990 * (e.ts - evs[0].ts).total_seconds() / span, 4 if 400 <= e.status < 500 else 16,
+        "bad" if 400 <= e.status < 500 else "ok") for e in evs)
+    return ('<svg viewBox="0 0 1000 44" preserveAspectRatio="none" role="img" aria-label="Requests over time" '
+            'stroke-width="1.5">%s</svg>' % ticks)
+
+
+def report(rows, sources, events):
+    """Self-contained HTML. Everything taken from a log is escaped: it is attacker controlled."""
+    x, out = (lambda v: html.escape(safe(v))), []
+    for srcs, h, evs in rows:
+        first, last = min(e.ts for e in evs), max(e.ts for e in evs)
+        out.append('<section><h2>%s</h2><div class="m">%d requests, %s to %s</div>%s' % (
+            x(label(srcs)), len(evs), first.strftime("%Y-%m-%d %H:%M:%S"), last.strftime("%Y-%m-%d %H:%M:%S %Z"), strip(evs)))
+        for k, v in h.items():
+            out.append('<div class="f"><b>%s %s</b> <span class="m"><span class="%s">%s confidence</span>, ATT&amp;CK %s</span>'
+                       '<br><code>%s</code><br>Next: %s</div>' % (k, DRILLS[k][1], CONFIDENCE[k], CONFIDENCE[k],
+                                                               ATTACK[k], x(v), NEXT[k]))
+        out.append("</section>")
+    return ('<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            '<title>Agentic hunt report</title><style>%s</style><main><h1>Agentic hunt report</h1><p class="m">%d requests from '
+            '%d sources. Each tick is one request; tall red ticks are client errors. A finding is a lead, not proof of an AI '
+            'agent.</p>%s</main></html>' % (CSS, events, sources, "".join(out) or "<section>Nothing found.</section>"))
+
+
 def scorecard(found, noisy):
     """found: set of drill ids. noisy: benign addresses that were flagged."""
     print("\n  AGENTIC FIRE DRILL\n  " + "-" * 66)
@@ -371,9 +462,10 @@ def scorecard(found, noisy):
 
 def cmd_score(a):
     ips = set(re.findall(r"\d+\.\d+\.\d+\.\d+", " ".join(a.ips) if a.ips else sys.stdin.read()))
-    scorecard({k for k, v in DRILLS.items() if v[0] in ips}, {i for i in ips if i.startswith("203.0.113.")})
+    found = {k for k, v in DRILLS.items() if v[0] in ips} | ({"D9"} if ips & set(RELAY) else set())
+    scorecard(found, {i for i in ips if i.startswith("203.0.113.")})
     for k, (ip, name, why) in DRILLS.items():
-        if ip not in ips:
+        if k not in found:
             print("  %s %s: %s\n     -> detections/README.md#%s" % (k, name, why, k.lower()))
 
 
@@ -390,20 +482,30 @@ def cmd_check(a):
                 elif e.src not in allow:
                     by[e.src].append(e)
     res = {src: h for src, h in ((s, analyse(v)) for s, v in by.items()) if h}
+    rank = {"high": 0, "medium": 1, "low": 2}
+    rows = [([src], h, by[src]) for src, h in res.items()]
+    rows += [(srcs, {"D9": why}, [e for x in srcs for e in by[x]]) for srcs, why in relays(by)]
+    rows.sort(key=lambda x: (min(rank[CONFIDENCE[k]] for k in x[1]), -len(x[1])))
+    if a.html:
+        with open(a.html, "w", encoding="utf-8") as fh:
+            fh.write(report(rows, len(by), total - bad))
+        print("Report written to %s" % a.html, file=sys.stderr)
     if a.json:
-        for src, h in res.items():
-            print(json.dumps({"src": src, "requests": len(by[src]), "findings": [
-                {"id": k, "name": DRILLS[k][1], "confidence": CONFIDENCE[k], "evidence": v} for k, v in h.items()]}))
+        for srcs, h, evs in rows:
+            print(json.dumps({"src": srcs, "requests": len(evs), "findings": [
+                {"id": k, "name": DRILLS[k][1], "confidence": CONFIDENCE[k], "attack": ATTACK[k], "evidence": v}
+                for k, v in h.items()]}))
     elif a.drill:
-        scorecard({k for k, v in DRILLS.items() if k in res.get(v[0], {})},
-                  {s for s in res if s.startswith("203.0.113.")})
+        found = {k for k, v in DRILLS.items() if k in res.get(v[0], {})}
+        found |= {"D9" for srcs, h, _ in rows if "D9" in h and set(srcs) & set(RELAY)}
+        scorecard(found, {x for srcs, _, _ in rows for x in srcs if x.startswith("203.0.113.")})
     else:
-        rank = {"high": 0, "medium": 1, "low": 2}
-        for src, h in sorted(res.items(), key=lambda x: (min(rank[CONFIDENCE[k]] for k in x[1]), -len(x[1]))):
-            print("\n%s  (%d requests)" % (safe(src), len(by[src])))
+        for srcs, h, evs in rows:
+            print("\n%s  (%d requests)" % (label(srcs), len(evs)))
             for k, v in h.items():
                 print("  %-7s %s %-24s %s" % (CONFIDENCE[k], k, DRILLS[k][1], safe(v)))
-        print("\n%d sources flagged out of %d. A finding is a lead, not proof of an AI agent." % (len(res), len(by)))
+        print("\n%d findings from %d sources. A finding is a lead, not proof of an AI agent." % (
+            sum(len(h) for _, h, _ in rows), len(by)))
     if bad:
         print("%d of %d lines could not be read." % (bad, total), file=sys.stderr)
     if total and bad == total:
@@ -430,7 +532,8 @@ def main(argv=None):
     k = s.add_parser("check", help="run the reference logic on web logs")
     k.add_argument("files", nargs="+", help="log files, .gz files, or - for stdin")
     k.add_argument("--allow", action="append", help="source IP to ignore, such as your own scanner (repeatable)")
-    k.add_argument("--json", action="store_true")
+    k.add_argument("--json", action="store_true", help="one JSON result per line")
+    k.add_argument("--html", metavar="FILE", help="also write a visual report")
     k.add_argument("--drill", action="store_true", help="print the scorecard for a generated drill")
     k.set_defaults(fn=cmd_check)
     a = p.parse_args(argv)

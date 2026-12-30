@@ -8,7 +8,7 @@ Agentic Fire Drill sends **fake web logs** to your SIEM that imitate how AI atta
 
 - **Safe.** It only writes log lines. No request goes to any web server and there is no exploit in this repository.
 - **Works anywhere.** Splunk, Microsoft Sentinel, QRadar, Elastic, F5 BIG-IP, or just a log file. One Python file, no dependencies.
-- **Behaviour first.** An attacker changes a user agent in one line. Changing how an agent works is harder, so only one of the eight drills uses names.
+- **Behaviour first.** An attacker changes a user agent in one line. Changing how an agent works is harder, so only one of the nine drills uses names.
 
 [Version française](docs/README.fr.md)
 
@@ -18,7 +18,7 @@ You need Python 3.8 or later.
 
 ```bash
 python3 firedrill.py generate -f json -o drill.log    # write the fake logs
-python3 firedrill.py check --drill drill.log          # the reference logic finds 8/8
+python3 firedrill.py check --drill drill.log          # the reference logic finds 9/9
 ```
 
 ## Test your SIEM
@@ -36,7 +36,7 @@ python3 firedrill.py check --drill drill.log          # the reference logic find
 
 Addresses in 203.0.113.0/24 are ordinary users, a monitor, a partner API and a mobile carrier. Flagging one counts as a false alarm.
 
-## The eight drills
+## The nine drills
 
 | ID | Behaviour | What to notice | Confidence |
 |---|---|---|---|
@@ -48,24 +48,29 @@ Addresses in 203.0.113.0/24 are ordinary users, a monitor, a partner API and a m
 | D6 | Think-act rhythm | Short bursts, pauses while a model thinks, new paths each time | Low |
 | D7 | Object ID walk | 20+ neighbouring account or customer IDs read in a row | Medium |
 | D8 | Follow-through | Success after many failures, or a script answering in an upload folder | High |
+| D9 | Rotating relay | Many addresses share one user agent and split one list of guesses | Medium |
 
-Missed one? [detections/](detections/README.md) has the logic, usual false positives and queries for each SIEM.
+Missed one? [detections/](detections/README.md) has the logic, usual false positives, MITRE ATT&CK mapping and queries for each SIEM. Found something real? Follow the [response playbook](docs/playbook.md).
 
 ## Hunt in your real logs
 
 The same logic runs on your own web logs (combined, JSON lines, key=value or IIS W3C, also `.gz`):
 
 ```bash
-python3 firedrill.py check /var/log/nginx/access.log* --allow 192.0.2.10
+python3 firedrill.py check /var/log/nginx/access.log* --allow 192.0.2.10 --html report.html
 ```
+
+![Hunt report](docs/report.png)
+
+The report draws one tick per request, so you can see the rhythm: a steady beat, bursts with pauses, or a wall of errors.
 
 `--allow` skips your own scanner. `--json` gives one result per line. Everything stays on your machine.
 
 ## Limits
 
 - **A finding is a lead, not proof of AI.** Ordinary scanners share many of these behaviours. No web log can prove that a model was driving.
-- **8/8 is not "secure".** It means your rules saw these eight simulations. The reference logic and the simulations were written together, so real attacks will be messier.
-- **Slow, distributed or valid-session attacks** can pass under all of this. The logic groups by source address, so rotating proxies weaken it.
+- **9/9 is not "secure".** It means your rules saw these nine simulations. The reference logic and the simulations were written together, so real attacks will be messier.
+- **Slow, distributed or valid-session attacks** can pass under all of this. D9 catches a simple address rotation, but an attacker who also changes user agents will avoid it.
 - **Queries are not yet verified on live SIEMs.** The Python logic is tested. The SIEM versions are translations, so please report what needs fixing.
 - `check` keeps events in memory. Split very large files.
 

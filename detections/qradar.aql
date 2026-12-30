@@ -43,3 +43,7 @@ WHERE "WebStatus" = '200' AND "WebPath" IMATCHES '.*/(uploads?|files|images|medi
 -- D8 Follow-through: login success after failures. Build it as a rule in the Rule Wizard:
 --   when at least 20 events match [D5 failure filter] with the same WebSrc in 60 minutes,
 --   followed by at least 1 event with WebStatus 200 or 302 on the login path from the same WebSrc.
+
+-- D9 Rotating relay (simplified: popular browsers can match on a busy site, so check that the addresses load no page assets)
+SELECT "WebUA", UNIQUECOUNT("WebSrc") AS "Sources", UNIQUECOUNT("WebPath") AS "Paths", COUNT(*) AS "Errors" FROM events
+WHERE "WebStatus" IMATCHES '4\d\d' GROUP BY "WebUA" HAVING "Sources" >= 8 AND "Paths" >= 40 ORDER BY "Paths" DESC LAST 10 MINUTES

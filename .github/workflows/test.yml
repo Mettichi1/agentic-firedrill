@@ -15,3 +15,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
+      - name: End-to-end drill
+        run: |
+          python firedrill.py generate -f f5 -o drill.log
+          python firedrill.py check --drill --html report.html drill.log | tee out.txt
+          grep -q "Coverage 9/9    False alarms 0" out.txt

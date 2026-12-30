@@ -18,7 +18,11 @@ def results(events):
     by = defaultdict(list)
     for e in events:
         by[e.src].append(e)
-    return {s: f.analyse(v) for s, v in by.items()}
+    res = {s: f.analyse(v) for s, v in by.items()}
+    for srcs, why in f.relays(by):
+        for s in srcs:
+            res[s]["D9"] = why
+    return res
 
 
 class Drill(unittest.TestCase):
@@ -64,18 +68,31 @@ class Drill(unittest.TestCase):
     def test_terminal_escapes_are_removed(self):
         self.assertNotIn("\x1b", f.safe("a\x1b[31mb\n"))
 
+    def test_many_ordinary_visitors_are_not_a_relay(self):
+        evs = []
+        for u in range(300):
+            for i in range(6):
+                evs.append(f.Event(START + timedelta(seconds=u + i * 20), "10.0.%d.%d" % (u // 250, u % 250), "GET",
+                                   "/old/%d-%d" % (u, i), 404 if i < 3 else 200, f.CHROME))
+        self.assertFalse(any("D9" in h for h in results(evs).values()))
+
+    def test_report_escapes_log_content(self):
+        evil = "artex<script>alert(1)</script>"
+        page = f.report([(["1.1.1.1"], {"D1": evil}, [f.Event(START, "1.1.1.1", "GET", "/", 200, evil)])], 1, 1)
+        self.assertNotIn("<script", page)
+
     def test_score(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             f.main(["score", "198.51.100.11", "203.0.113.50"])
-        self.assertIn("Coverage 1/8    False alarms 1: 203.0.113.50", out.getvalue())
+        self.assertIn("Coverage 1/9    False alarms 1: 203.0.113.50", out.getvalue())
 
     def test_cli_round_trip(self):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
             p = os.path.join(d, "x.log")
             f.main(["generate", "-f", "f5", "-o", p])
-            f.main(["check", "--drill", p])
-        self.assertIn("Coverage 8/8    False alarms 0", out.getvalue())
+            f.main(["check", "--drill", "--html", os.path.join(d, "r.html"), p])
+        self.assertIn("Coverage 9/9    False alarms 0", out.getvalue())
 
 
 if __name__ == "__main__":

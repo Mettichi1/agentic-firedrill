@@ -47,3 +47,10 @@ index=web method=POST | where match(path,"(?i)login|signin|auth|otp|token|passwo
 ``` D8 Follow-through: script answering in an upload folder ```
 index=web status=200 | where match(path,"(?i)/(uploads?|files|images|media|tmp|attachments?)/.*\.(php\d?|phtml|jspx?|aspx?|ashx)$")
 | stats count min(_time) as first values(src) as src by path
+
+``` D9 Rotating relay: many quiet addresses share one user agent and one list of guesses ```
+index=web | eval err=if(status>=400 AND status<500,1,0), asset=if(match(path,"(?i)\.(css|js|png|jpe?g|gif|svg|ico|woff2?)$"),1,0)
+| bin _time span=10m | eventstats count as n sum(err) as errs sum(asset) as assets by src _time
+| where errs>=3 AND errs<=30 AND errs/n>=0.7 AND assets=0 AND err=1
+| stats dc(src) as sources dc(path) as paths count as errors values(src) as src by ua _time
+| where sources>=8 AND paths>=40 AND paths/errors>=0.9

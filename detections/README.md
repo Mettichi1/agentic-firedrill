@@ -1,6 +1,6 @@
 # Detection logic
 
-Each rule groups web requests by source address. If you are behind a CDN or proxy, use the real client address.
+Rules D1 to D8 group web requests by source address. D9 looks across addresses. If you are behind a CDN or proxy, use the real client address.
 
 | Drill | Splunk | Sentinel | QRadar | Elastic | Sigma |
 |---|---|---|---|---|---|
@@ -12,6 +12,7 @@ Each rule groups web requests by source address. If you are behind a CDN or prox
 | D6 | Full | Full | Use `check` | Use `check` | |
 | D7 | Full | Full | Full | Full | |
 | D8 | Full | Full | Query + rule | Full | Upload folder only |
+| D9 | Full | Full | Simplified | Simplified | |
 
 Files: [splunk.spl](splunk.spl), [sentinel.kql](sentinel.kql), [qradar.aql](qradar.aql), [elastic.esql](elastic.esql), [sigma/](sigma), [f5_irule.tcl](f5_irule.tcl).
 
@@ -58,3 +59,21 @@ Files: [splunk.spl](splunk.spl), [sentinel.kql](sentinel.kql), [qradar.aql](qrad
 **Logic:** a login succeeds after 20+ failures, or a script answers 200 from an upload folder.
 **False positives:** shared addresses, or applications that serve scripts there by design.
 **Next step:** treat it as an incident. Reset the account or isolate the server, and keep the logs.
+
+## D9
+**Logic:** within ten minutes, 8+ addresses with the same user agent each fail a few times, load no page assets, and together try 40+ different paths with almost no repeats.
+**False positives:** search bots that crawl dead links from many addresses.
+**Next step:** pivot on the user agent and paths. Blocking the addresses one by one will not keep up.
+
+## MITRE ATT&CK
+| Drill | Technique |
+|---|---|
+| D1, D6 | T1595 Active Scanning |
+| D2, D3 | T1595.003 Wordlist Scanning |
+| D4 | T1595.002 Vulnerability Scanning |
+| D5 | T1110.003 Password Spraying |
+| D7 | T1190 Exploit Public-Facing Application (closest match for broken object access) |
+| D8 | T1110 Brute Force, T1505.003 Web Shell |
+| D9 | T1595.003 Wordlist Scanning, T1090 Proxy |
+
+Load [attack-layer.json](attack-layer.json) in the ATT&CK Navigator to see them on the matrix.
